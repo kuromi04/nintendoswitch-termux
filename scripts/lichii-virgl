@@ -27,9 +27,13 @@ if [[ ! -S "${X11_SOCK}" ]] || ! DISPLAY="${DISPLAY_NUM}" xrandr >/dev/null 2>&1
   done
 fi
 
-# 1b. Configura Termux:X11 en modo Multi-Touch real (Direct touch) y levanta xcompmgr para transparencia ARGB
+# 1b. Configura Termux:X11 en modo Multi-Touch real (Direct touch), gestor de ventanas xfwm4 y xcompmgr ARGB
 if command -v termux-x11-preference >/dev/null 2>&1; then
   termux-x11-preference "touchMode:Direct touch" "additionalKbdVisible:false" >/dev/null 2>&1 || true
+fi
+if command -v xfwm4 >/dev/null 2>&1 && ! pgrep -x xfwm4 >/dev/null 2>&1; then
+  setsid env DISPLAY="${DISPLAY_NUM}" xfwm4 --compositor=off >/dev/null 2>&1 < /dev/null &
+  sleep 0.5
 fi
 if command -v xcompmgr >/dev/null 2>&1 && ! pgrep -x xcompmgr >/dev/null 2>&1; then
   setsid env DISPLAY="${DISPLAY_NUM}" xcompmgr -n >/dev/null 2>&1 < /dev/null &
@@ -52,6 +56,13 @@ if command -v virgl_test_server_android >/dev/null 2>&1; then
       kill -9 "${vpid}" 2>/dev/null || true
     fi
   done < <(ps -ef 2>/dev/null | awk '/virgl_test_server/ && !/awk/ {pid=$2; $1=$2=$3=$4=$5=$6=$7=""; print pid, $0}')
+
+  # Si hay más de una instancia o alguna contaminada, reinicia VirGL limpio
+  VIRGL_COUNT="$(ps -ef 2>/dev/null | awk '/virgl_test_server/ && !/awk/ {c++} END {print c+0}')"
+  if [[ "${VIRGL_COUNT}" -gt 1 ]]; then
+    ps -ef 2>/dev/null | awk '/virgl_test_server/ && !/awk/ {print $2}' | xargs -r kill -9 2>/dev/null || true
+    rm -f "${VIRGL_SOCK}" 2>/dev/null || true
+  fi
 
   if ! ps -ef 2>/dev/null | grep -v grep | grep -q "virgl_test_server_android --multi-clients"; then
     rm -f "${VIRGL_SOCK}" 2>/dev/null || true
