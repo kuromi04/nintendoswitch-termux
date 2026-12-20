@@ -27,9 +27,12 @@ if [[ ! -S "${X11_SOCK}" ]] || ! DISPLAY="${DISPLAY_NUM}" xrandr >/dev/null 2>&1
   done
 fi
 
-# 1b. Configura Termux:X11 en modo toque directo para pulsar botones del Gamepad con los dedos
+# 1b. Configura Termux:X11 en modo Multi-Touch real (Direct touch) y levanta xcompmgr para transparencia ARGB
 if command -v termux-x11-preference >/dev/null 2>&1; then
-  termux-x11-preference "touchMode:Simulated touchscreen" >/dev/null 2>&1 || true
+  termux-x11-preference "touchMode:Direct touch" "additionalKbdVisible:false" >/dev/null 2>&1 || true
+fi
+if command -v xcompmgr >/dev/null 2>&1 && ! pgrep -x xcompmgr >/dev/null 2>&1; then
+  setsid env DISPLAY="${DISPLAY_NUM}" xcompmgr -n >/dev/null 2>&1 < /dev/null &
 fi
 
 am start --user 0 -n com.termux.x11/com.termux.x11.MainActivity >/dev/null 2>&1 || true
