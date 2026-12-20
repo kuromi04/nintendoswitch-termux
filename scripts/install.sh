@@ -14,7 +14,7 @@ pkg install -y \
   termux-x11-nightly virglrenderer-android mesa mesa-demos pulseaudio \
   glibc mesa-glibc libpulse-glibc libxkbcommon-glibc fontconfig-glibc \
   harfbuzz-glibc glib-glibc dbus-glibc \
-  python python-tkinter xdotool xorg-xrandr curl
+  clang xcompmgr libcairo libxi libxfixes libxtst libx11 libxext xorg-xrandr curl
 
 echo "[2/4] Descargando y extrayendo Lichii Nintendo Switch Emulator ARM64 (sin proot-distro)..."
 mkdir -p "${LICHII_ROOT}"
@@ -29,11 +29,15 @@ if [[ ! -x "${LICHII_ROOT}/lichii/usr/bin/lichii" ]]; then
   rm -f "${APPIMG}"
 fi
 
-echo "[3/4] Instalando lanzador lichii-virgl y mando táctil lichii-gamepad en ~/.local/bin..."
+echo "[3/4] Compilando mando táctil multitouch lichii-gamepad (C/Cairo/XI2) e instalando lichii-virgl..."
 mkdir -p "${HOME}/.local/bin"
 cp "${SCRIPT_DIR}/lichii-virgl" "${HOME}/.local/bin/lichii-virgl"
-cp "${SCRIPT_DIR}/lichii-gamepad" "${HOME}/.local/bin/lichii-gamepad"
+clang -O2 "${SCRIPT_DIR}/lichii-gamepad.c" -o "${HOME}/.local/bin/lichii-gamepad" \
+  -lX11 -lXtst -lXi -lXfixes -lXext -lcairo -lm
 chmod +x "${HOME}/.local/bin/lichii-virgl" "${HOME}/.local/bin/lichii-gamepad"
+if command -v termux-x11-preference >/dev/null 2>&1; then
+  termux-x11-preference "touchMode:Direct touch" "additionalKbdVisible:false" >/dev/null 2>&1 || true
+fi
 
 echo "[4/4] Instalando aliases para Fish..."
 mkdir -p "${HOME}/.config/fish/conf.d"

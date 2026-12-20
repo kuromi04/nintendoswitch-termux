@@ -30,22 +30,22 @@ Evita por completo el renderizado por software (`llvmpipe`) aislando `virgl_test
 ```text
 Lichii Switch Emulator (ARM64 glibc — ld-linux-aarch64.so.1)
   ├─ Audio: PulseAudio TCP (libpulse-glibc -> demonio PulseAudio Bionic 127.0.0.1)
-  ├─ Input: Gamepad XL Táctil (ctypes libX11 + libXtst, <0.2 ms sin robo de foco)
+  ├─ Input: Gamepad Táctil Multitouch C (XInput 2.2 + Cairo ARGB + libXtst, <0.2 ms sin robo de foco)
   └─ Video: Mesa Gallium (GALLIUM_DRIVER=virpipe, OpenGL 4.6)
        └─ virgl_test_server_android --multi-clients (env -u LD_LIBRARY_PATH -u LD_PRELOAD)
             └─ Driver EGL/GLES nativo de Android (Mali / Adreno)
-                 └─ Termux:X11 (:0, modo Simulated Touchscreen directo)
+                 └─ Termux:X11 (:0, modo Direct touch + xcompmgr ARGB)
 ```
 
 ### Características principales
 - **Ejecución nativa glibc sin `proot`**: rendimiento directo sobre el kernel de Android sin overhead de `ptrace`.
 - **Cero caída a `virgl (LLVMPIPE)`**: `lichii-virgl` detecta y limpia instancias previas de VirGL contaminadas con `libEGL_mesa.so` y levanta `virgl_test_server_android --multi-clients` limpio sobre la GPU física.
 - **Soporte multi-cliente estable (`--multi-clients`)**: permite cambiar entre distintos juegos y ventanas OpenGL sin desconexiones del servidor de renderizado.
-- **Gamepad XL Táctil Auto-Rotativo (`lichii-gamepad`)**:
-  - Activa automáticamente el modo táctil directo (`Simulated touchscreen`) en Termux:X11 para pulsar los botones directamente con los pulgares.
-  - **Modo Vertical (Portrait)**: panel XL completo en la parte inferior con botones grandes.
-  - **Modo Horizontal (Landscape)**: al girar el teléfono, se divide automáticamente en **2 mandos laterales (`JOY-L` y `JOY-R`)** dejando el centro de la pantalla despejado.
-  - Basado en `libX11` + `libXtst` (`XTestFakeKeyEvent` + `XSetInputFocus`) en memoria: nunca roba el foco de teclado del emulador.
+- **Gamepad Táctil Multitouch Translúcido (`lichii-gamepad.c`)**:
+  - Escrito en **C nativo** con **XInput 2.2** (multitouch real de hasta 10 dedos simultáneos: correr, saltar y mover cámara a la vez) y modo `Direct touch` en Termux:X11.
+  - Interfaz **ARGB 32-bit translúcida** con Cairo + `xcompmgr` y **click-through** (`XFixes`) en las zonas vacías.
+  - **Auto-rotación Vertical / Horizontal**: en vertical coloca los controles abajo; en horizontal se divide automáticamente en los bordes izquierdo y derecho dejando el centro despejado.
+  - Botón **`PAD`** para ocultar/mostrar el mando rápidamente sin robar el foco de teclado del emulador.
 - **Audio PulseAudio para glibc**: puente transparente entre `libpulse-glibc` y el servidor PulseAudio nativo de Termux.
 
 ---
@@ -80,14 +80,14 @@ LICHII_GAMEPAD=0 lichii
 | **`A` / `B` / `X` / `Y`** | Botones de acción `A` / `B` / `X` / `Y` |
 | **`L` / `R` / `ZL` / `ZR`** | Botones superiores y gatillos |
 | **`+` / `−`** | Botones `+` (Start) y `−` (Select) |
-| **`—` / `✕`** | Minimizar o cerrar el mando flotante |
+| **`PAD`** | Ocultar o mostrar el mando flotante |
 
 ---
 
 ## 📂 Estructura del Repositorio
 
 - `scripts/lichii-virgl` — Lanzador nativo glibc para Lichii Switch Emulator sobre VirGL OpenGL 4.6.
-- `scripts/lichii-gamepad` — Gamepad XL táctil flotante auto-rotativo (`libX11` + `libXtst`).
-- `scripts/install.sh` — Instalador automatizado para Termux ARM64.
+- `scripts/lichii-gamepad.c` — Gamepad táctil multitouch translúcido en C (`XInput 2.2` + `Cairo ARGB` + `XFixes` + `libXtst`).
+- `scripts/install.sh` — Instalador automatizado para Termux ARM64 (compila `lichii-gamepad.c` e instala dependencias).
 - `config/virgl-aliases.fish` — Aliases para Fish shell (`lichii`).
 - `skill/SKILL.md` — Guía técnica de referencia para agentes IA en Termux.
