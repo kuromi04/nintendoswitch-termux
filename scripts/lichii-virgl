@@ -27,6 +27,11 @@ if [[ ! -S "${X11_SOCK}" ]] || ! DISPLAY="${DISPLAY_NUM}" xrandr >/dev/null 2>&1
   done
 fi
 
+# 1b. Configura Termux:X11 en modo toque directo para pulsar botones del Gamepad con los dedos
+if command -v termux-x11-preference >/dev/null 2>&1; then
+  termux-x11-preference "touchMode:Simulated touchscreen" >/dev/null 2>&1 || true
+fi
+
 am start --user 0 -n com.termux.x11/com.termux.x11.MainActivity >/dev/null 2>&1 || true
 
 # Desactiva compositor por software en xfwm4

@@ -24,6 +24,11 @@ if [[ ! -S "${X11_SOCK}" ]] || ! DISPLAY="${DISPLAY_NUM}" xrandr >/dev/null 2>&1
   done
 fi
 
+# 1b. Configura Termux:X11 en modo toque directo (sin trackpad) para pulsar botones directamente con los dedos
+if command -v termux-x11-preference >/dev/null 2>&1; then
+  termux-x11-preference "touchMode:Simulated touchscreen" "additionalKbdVisible:false" >/dev/null 2>&1 || true
+fi
+
 am start --user 0 -n com.termux.x11/com.termux.x11.MainActivity >/dev/null 2>&1 || true
 
 # 2. Inicia virgl_test_server_android --multi-clients en modo EGL/GLES nativo limpio (Mali-G52)
@@ -72,4 +77,4 @@ exec env \
   SDL_VIDEODRIVER=x11 \
   SDL_AUDIODRIVER=pulseaudio \
   PULSE_SERVER=127.0.0.1 \
-  "${SRB2_BIN}" -win -borderless -width 720 -height 1000 -opengl -maxdemo 0 "$@"
+  "${SRB2_BIN}" -win -borderless -width 720 -height 900 -opengl -maxdemo 0 "$@"

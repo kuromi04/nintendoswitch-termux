@@ -1,11 +1,14 @@
 #!/data/data/com.termux/files/usr/bin/python3
 """
-lichii-gamepad — Mando táctil flotante universal de latencia cero para Termux:X11
+lichii-gamepad — Mando táctil XL auto-rotativo (Vertical / Horizontal) para Termux:X11
 (Sonic Robo Blast 2 nativo + Lichii Switch Emulator).
 
-Usa libX11 + libXtst (XTestFakeKeyEvent + XSetInputFocus) directamente en memoria sin
-lanzar subprocesos por pulsación, y re-enfoca instantáneamente la ventana del juego
-antes de cada evento para que NUNCA se pierda el foco de teclado en SDL2 / Qt6.
+- Botones XL grandes de ancho completo (704 px en vertical) fáciles de pulsar con los pulgares.
+- Soporte de rotación automática:
+  * Vertical (Portrait): panel XL unificado en la parte inferior.
+  * Horizontal (Landscape): se divide automáticamente en 2 paneles ergonómicos (Cruceta a la
+    izquierda y Botones A/B/X/Y a la derecha) dejando el centro de la pantalla 100% despejado!
+- Latencia cero (<0.2 ms) vía libX11 + libXtst sin robar el foco del juego.
 """
 
 import ctypes
@@ -16,7 +19,6 @@ import time
 import tkinter as tk
 
 
-# Carga directa de X11 y XTest para latencia <0.2ms y restauración inmediata de foco
 _x11 = ctypes.cdll.LoadLibrary(ctypes.util.find_library("X11") or "libX11.so")
 _xtst = ctypes.cdll.LoadLibrary(ctypes.util.find_library("Xtst") or "libXtst.so")
 
@@ -28,11 +30,14 @@ _x11.XKeysymToKeycode.argtypes = [ctypes.c_void_p, ctypes.c_ulong]
 _x11.XKeysymToKeycode.restype = ctypes.c_uint
 _x11.XSetInputFocus.argtypes = [ctypes.c_void_p, ctypes.c_ulong, ctypes.c_int, ctypes.c_ulong]
 _x11.XFlush.argtypes = [ctypes.c_void_p]
+_x11.XDisplayWidth.argtypes = [ctypes.c_void_p, ctypes.c_int]
+_x11.XDisplayWidth.restype = ctypes.c_int
+_x11.XDisplayHeight.argtypes = [ctypes.c_void_p, ctypes.c_int]
+_x11.XDisplayHeight.restype = ctypes.c_int
 _x11.XSetErrorHandler.argtypes = [ctypes.CFUNCTYPE(ctypes.c_int, ctypes.c_void_p, ctypes.c_void_p)]
 
 _xtst.XTestFakeKeyEvent.argtypes = [ctypes.c_void_p, ctypes.c_uint, ctypes.c_int, ctypes.c_ulong]
 
-# Ignora errores X11 transitorios si una ventana se cierra mientras se enfoca
 _ERR_HANDLER = ctypes.CFUNCTYPE(ctypes.c_int, ctypes.c_void_p, ctypes.c_void_p)(lambda _d, _e: 0)
 _x11.XSetErrorHandler(_ERR_HANDLER)
 
@@ -55,19 +60,19 @@ MAP_LICHII = {
 }
 
 MAP_SRB2 = {
-    "UP": ["Up"],                 # En config.cfg: forward = "w" y "up arrow" (sirve tanto para correr hacia adelante como para subir en menús!)
-    "DOWN": ["Down"],             # En config.cfg: backward = "s" y "down arrow" (sirve para retroceder y bajar en menús!)
+    "UP": ["Up"],                 # Correr adelante + arriba en menús
+    "DOWN": ["Down"],             # Retroceder + abajo en menús
     "LEFT": ["Left"],             # Girar izquierda + izquierda en menús
     "RIGHT": ["Right"],           # Girar derecha + derecha en menús
-    "A": ["space", "Return"],     # Saltar + Confirmar en menús
+    "A": ["space", "Return"],     # Saltar + Aceptar en menú
     "B": ["Shift_L"],             # Spin Dash / Acelerar
-    "X": ["Control_R"],           # Acción / Lanzar anillo
-    "Y": ["v"],                   # Cambiar cámara 1ra / 3ra persona
-    "PLUS": ["Return"],           # Start / Aceptar
+    "X": ["Control_R"],           # Lanzar anillo / Acción
+    "Y": ["v"],                   # Cambiar cámara (1ra / 3ra persona)
+    "PLUS": ["Return"],           # Start / Confirmar
     "MINUS": ["Escape"],          # Pausa / Menú / Atrás
-    "L": ["a"],                   # Paso lateral izquierdo (strafe left)
-    "R": ["d"],                   # Paso lateral derecho (strafe right)
-    "ZL": ["r"],                  # Centrar cámara detrás de Sonic
+    "L": ["a"],                   # Paso lateral izquierdo
+    "R": ["d"],                   # Paso lateral derecho
+    "ZL": ["r"],                  # Centrar cámara
     "ZR": ["Tab"],                # Puntuación / Mapa
 }
 
@@ -78,7 +83,15 @@ class GamepadOverlay:
         self.root.title("Lichii Pad")
         self.root.overrideredirect(True)
         self.root.attributes("-topmost", True)
-        self.root.configure(bg="#14141d", highlightthickness=1, highlightbackground="#ff6b9d")
+        self.root.configure(bg="#12121a", highlightthickness=2, highlightbackground="#ff6b9d")
+
+        # Ventana derecha independiente para modo Horizontal (Split Joy-Con Derecho)
+        self.right_win = tk.Toplevel(self.root)
+        self.right_win.title("Lichii Pad Right")
+        self.right_win.overrideredirect(True)
+        self.right_win.attributes("-topmost", True)
+        self.right_win.configure(bg="#12121a", highlightthickness=2, highlightbackground="#ff6b9d")
+        self.right_win.withdraw()
 
         disp_name = os.environ.get("DISPLAY", ":0").encode()
         self.dpy = _x11.XOpenDisplay(disp_name)
@@ -87,80 +100,161 @@ class GamepadOverlay:
         self.held_keys: set[str] = set()
         self.drag_x = 0
         self.drag_y = 0
+        self.r_drag_x = 0
+        self.r_drag_y = 0
         self.compact = False
 
         self.cached_wid = 0
         self.cached_mode = "LICHII"
         self.last_scan = 0.0
+        self.last_screen_size = (0, 0)
 
-        header = tk.Frame(root, bg="#1d1d2b", padx=6, pady=3)
+        self._build_portrait_and_left_ui()
+        self._build_landscape_right_ui()
+
+        self.refresh_target()
+        self.apply_orientation_layout(force=True)
+        self.root.after(700, self.periodic_tick)
+
+    def _build_portrait_and_left_ui(self):
+        header = tk.Frame(self.root, bg="#1d1d2b", padx=8, pady=4)
         header.pack(fill="x")
 
-        lbl = tk.Label(
+        self.title_lbl = tk.Label(
             header,
-            text="⠿ GAMEPAD X11 (Sonic + Lichii)",
+            text="⠿ GAMEPAD XL (arrastrar)",
             bg="#1d1d2b",
             fg="#ff7aa2",
-            font=("Sans", 9, "bold"),
+            font=("Sans", 10, "bold"),
         )
-        lbl.pack(side="left")
+        self.title_lbl.pack(side="left")
 
-        for w in (header, lbl):
+        for w in (header, self.title_lbl):
             w.bind("<ButtonPress-1>", self.start_drag)
             w.bind("<B1-Motion>", self.do_drag)
 
         btn_close = tk.Label(
-            header, text=" ✕ ", bg="#362229", fg="#ff9bb5", font=("Sans", 9, "bold"), cursor="hand2"
+            header, text="  ✕  ", bg="#3b222a", fg="#ffa3bc", font=("Sans", 11, "bold")
         )
-        btn_close.pack(side="right", padx=(4, 0))
+        btn_close.pack(side="right", padx=(6, 0))
         btn_close.bind("<ButtonRelease-1>", lambda _e: self.on_close())
 
         btn_min = tk.Label(
-            header, text=" — ", bg="#28283c", fg="#e0e0f0", font=("Sans", 9, "bold"), cursor="hand2"
+            header, text="  —  ", bg="#2a2a40", fg="#e6e6f5", font=("Sans", 11, "bold")
         )
         btn_min.pack(side="right")
         btn_min.bind("<ButtonRelease-1>", lambda _e: self.toggle_compact())
 
-        self.body = tk.Frame(root, bg="#14141d", padx=8, pady=6)
+        self.body = tk.Frame(self.root, bg="#12121a", padx=10, pady=8)
         self.body.pack(fill="both", expand=True)
 
-        top_row = tk.Frame(self.body, bg="#14141d")
-        top_row.pack(fill="x", pady=(0, 6))
+        # Fila superior XL de hombros (en Portrait tiene los 6; en Landscape muestra ZL, L, -)
+        self.top_portrait = tk.Frame(self.body, bg="#12121a")
+        self.top_portrait.pack(fill="x", pady=(0, 10))
         for text, btn_id in [("ZL", "ZL"), ("L", "L"), (" − ", "MINUS"), (" + ", "PLUS"), ("R", "R"), ("ZR", "ZR")]:
-            b = self.make_btn(top_row, text, btn_id, bg="#222233", fg="#d8d8ec", w=4, h=1, size=9)
+            b = self.make_btn(self.top_portrait, text, btn_id, bg="#222234", fg="#e2e2f4", w=5, h=2, size=11)
+            b.pack(side="left", expand=True, fill="x", padx=3)
+
+        self.top_landscape_left = tk.Frame(self.body, bg="#12121a")
+        for text, btn_id in [("ZL", "ZL"), ("L", "L"), (" − ", "MINUS")]:
+            b = self.make_btn(self.top_landscape_left, text, btn_id, bg="#222234", fg="#e2e2f4", w=5, h=1, size=10)
+            b.pack(side="left", expand=True, fill="x", padx=2, pady=(0, 6))
+
+        # Fila central: Cruceta XL (izq) + Botones A/B/X/Y XL (der en Portrait)
+        self.mid_row = tk.Frame(self.body, bg="#12121a")
+        self.mid_row.pack(fill="both", expand=True)
+
+        self.dpad = tk.Frame(self.mid_row, bg="#12121a")
+        self.dpad.pack(side="left", expand=True)
+
+        self.make_btn(self.dpad, "▲", "UP", w=6, h=3, size=15).grid(row=0, column=1, padx=4, pady=4)
+        self.make_btn(self.dpad, "◀", "LEFT", w=6, h=3, size=15).grid(row=1, column=0, padx=4, pady=4)
+        self.make_btn(self.dpad, "▶", "RIGHT", w=6, h=3, size=15).grid(row=1, column=2, padx=4, pady=4)
+        self.make_btn(self.dpad, "▼", "DOWN", w=6, h=3, size=15).grid(row=2, column=1, padx=4, pady=4)
+
+        self.abxy_portrait = tk.Frame(self.mid_row, bg="#12121a")
+        self.abxy_portrait.pack(side="right", expand=True)
+
+        self.make_btn(self.abxy_portrait, "X", "X", bg="#273a59", active="#4972b8", w=6, h=3, size=15).grid(row=0, column=1, padx=4, pady=4)
+        self.make_btn(self.abxy_portrait, "Y", "Y", bg="#4f4526", active="#b59b42", w=6, h=3, size=15).grid(row=1, column=0, padx=4, pady=4)
+        self.make_btn(self.abxy_portrait, "A", "A", bg="#244b3d", active="#3ea17a", w=6, h=3, size=15).grid(row=1, column=2, padx=4, pady=4)
+        self.make_btn(self.abxy_portrait, "B", "B", bg="#572c36", active="#cc4e6a", w=6, h=3, size=15).grid(row=2, column=1, padx=4, pady=4)
+
+    def _build_landscape_right_ui(self):
+        r_hdr = tk.Frame(self.right_win, bg="#1d1d2b", padx=6, pady=3)
+        r_hdr.pack(fill="x")
+        rl = tk.Label(r_hdr, text="⠿ JOY-R", bg="#1d1d2b", fg="#ff7aa2", font=("Sans", 9, "bold"))
+        rl.pack(side="left")
+        for w in (r_hdr, rl):
+            w.bind("<ButtonPress-1>", self.start_r_drag)
+            w.bind("<B1-Motion>", self.do_r_drag)
+
+        r_body = tk.Frame(self.right_win, bg="#12121a", padx=8, pady=6)
+        r_body.pack(fill="both", expand=True)
+
+        r_top = tk.Frame(r_body, bg="#12121a")
+        r_top.pack(fill="x", pady=(0, 6))
+        for text, btn_id in [(" + ", "PLUS"), ("R", "R"), ("ZR", "ZR")]:
+            b = self.make_btn(r_top, text, btn_id, bg="#222234", fg="#e2e2f4", w=5, h=1, size=10)
             b.pack(side="left", expand=True, fill="x", padx=2)
 
-        mid_row = tk.Frame(self.body, bg="#14141d")
-        mid_row.pack(fill="both", expand=True)
+        abxy_land = tk.Frame(r_body, bg="#12121a")
+        abxy_land.pack(expand=True)
+        self.make_btn(abxy_land, "X", "X", bg="#273a59", active="#4972b8", w=5, h=2, size=14).grid(row=0, column=1, padx=3, pady=3)
+        self.make_btn(abxy_land, "Y", "Y", bg="#4f4526", active="#b59b42", w=5, h=2, size=14).grid(row=1, column=0, padx=3, pady=3)
+        self.make_btn(abxy_land, "A", "A", bg="#244b3d", active="#3ea17a", w=5, h=2, size=14).grid(row=1, column=2, padx=3, pady=3)
+        self.make_btn(abxy_land, "B", "B", bg="#572c36", active="#cc4e6a", w=5, h=2, size=14).grid(row=2, column=1, padx=3, pady=3)
 
-        dpad = tk.Frame(mid_row, bg="#14141d")
-        dpad.pack(side="left", padx=(0, 22))
+    def get_x11_screen_size(self) -> tuple[int, int]:
+        try:
+            out = subprocess.check_output(
+                ["sh", "-c", "xrandr --current 2>/dev/null | awk '/\\*/ {print $1; exit}'"],
+                timeout=0.3,
+            ).decode().strip()
+            if "x" in out:
+                w_s, h_s = out.split("x", 1)
+                return int(w_s), int(h_s)
+        except Exception:
+            pass
+        return self.root.winfo_screenwidth(), self.root.winfo_screenheight()
 
-        self.make_btn(dpad, "▲", "UP", w=5, h=2).grid(row=0, column=1, padx=2, pady=2)
-        self.make_btn(dpad, "◀", "LEFT", w=5, h=2).grid(row=1, column=0, padx=2, pady=2)
-        self.make_btn(dpad, "▶", "RIGHT", w=5, h=2).grid(row=1, column=2, padx=2, pady=2)
-        self.make_btn(dpad, "▼", "DOWN", w=5, h=2).grid(row=2, column=1, padx=2, pady=2)
+    def apply_orientation_layout(self, force: bool = False):
+        sw, sh = self.get_x11_screen_size()
+        if not force and (sw, sh) == self.last_screen_size:
+            return
+        self.last_screen_size = (sw, sh)
+        is_landscape = sw > sh
 
-        abxy = tk.Frame(mid_row, bg="#14141d")
-        abxy.pack(side="right", padx=(22, 0))
+        if is_landscape:
+            # Modo Horizontal: Cruceta a la esquina inferior izquierda, Botones A/B/X/Y a la esquina inferior derecha
+            self.title_lbl.configure(text="⠿ JOY-L")
+            self.top_portrait.pack_forget()
+            self.abxy_portrait.pack_forget()
+            self.top_landscape_left.pack(fill="x", before=self.mid_row)
+            self.root.update_idletasks()
+            lw = self.root.winfo_reqwidth()
+            lh = self.root.winfo_reqheight()
+            self.root.geometry(f"{lw}x{lh}+10+{max(20, sh - lh - 10)}")
 
-        self.make_btn(abxy, "X", "X", bg="#273854", active="#4972b8", w=5, h=2).grid(row=0, column=1, padx=2, pady=2)
-        self.make_btn(abxy, "Y", "Y", bg="#4b4226", active="#a8903e", w=5, h=2).grid(row=1, column=0, padx=2, pady=2)
-        self.make_btn(abxy, "A", "A", bg="#25473a", active="#3f9471", w=5, h=2).grid(row=1, column=2, padx=2, pady=2)
-        self.make_btn(abxy, "B", "B", bg="#522c35", active="#c24e68", w=5, h=2).grid(row=2, column=1, padx=2, pady=2)
-
-        self.root.update_idletasks()
-        sw = self.root.winfo_screenwidth()
-        sh = self.root.winfo_screenheight()
-        ww = self.root.winfo_reqwidth()
-        wh = self.root.winfo_reqheight()
-        x = max(6, (sw - ww) // 2)
-        y = max(40, sh - wh - 10)
-        self.root.geometry(f"+{x}+{y}")
-
-        # Mantiene el foco X11 en la ventana del juego periódicamente
-        self.refresh_target()
-        self.root.after(800, self.periodic_focus_guard)
+            if not self.compact:
+                self.right_win.deiconify()
+                self.right_win.update_idletasks()
+                rw = self.right_win.winfo_reqwidth()
+                rh = self.right_win.winfo_reqheight()
+                self.right_win.geometry(f"{rw}x{rh}+{max(20, sw - rw - 10)}+{max(20, sh - rh - 10)}")
+        else:
+            # Modo Vertical XL: barra ancha completa abajo (704 px de ancho)
+            self.right_win.withdraw()
+            self.title_lbl.configure(text="⠿ GAMEPAD XL (Sonic + Lichii)")
+            self.top_landscape_left.pack_forget()
+            self.top_portrait.pack(fill="x", pady=(0, 10), before=self.mid_row)
+            self.abxy_portrait.pack(side="right", expand=True)
+            self.root.update_idletasks()
+            target_w = min(sw - 12, max(self.root.winfo_reqwidth(), sw - 16))
+            target_h = self.root.winfo_reqheight()
+            x = max(6, (sw - target_w) // 2)
+            y = max(40, sh - target_h - 8)
+            self.root.geometry(f"{target_w}x{target_h}+{x}+{y}")
 
     def get_keycode(self, keysym_name: str) -> int:
         if keysym_name not in self.keycode_cache and self.dpy:
@@ -174,7 +268,6 @@ class GamepadOverlay:
             return
         self.last_scan = now
         try:
-            # SRB2 usa título "SRB2 v2.2.15"
             out = subprocess.check_output(
                 ["sh", "-c", "xdotool search --onlyvisible --name 'SRB2|Sonic Robo Blast 2' 2>/dev/null | tail -n 1"],
                 timeout=0.25,
@@ -196,16 +289,16 @@ class GamepadOverlay:
 
     def restore_game_focus(self):
         if self.dpy and self.cached_wid:
-            # RevertToParent = 2, CurrentTime = 0
             _x11.XSetInputFocus(self.dpy, self.cached_wid, 2, 0)
             _x11.XFlush(self.dpy)
 
-    def periodic_focus_guard(self):
+    def periodic_tick(self):
+        self.apply_orientation_layout(force=False)
         self.refresh_target()
         self.restore_game_focus()
-        self.root.after(1200, self.periodic_focus_guard)
+        self.root.after(900, self.periodic_tick)
 
-    def make_btn(self, parent, text, btn_id, bg="#262638", fg="#f5f5fa", active="#ff5c8d", w=4, h=2, size=11):
+    def make_btn(self, parent, text, btn_id, bg="#262638", fg="#f5f5fa", active="#ff5c8d", w=6, h=3, size=14):
         lbl = tk.Label(
             parent,
             text=text,
@@ -217,7 +310,7 @@ class GamepadOverlay:
             relief="flat",
             bd=0,
             highlightthickness=1,
-            highlightbackground="#3e3e5e",
+            highlightbackground="#454568",
         )
         lbl.bind("<ButtonPress-1>", lambda _e, l=lbl, bid=btn_id, a=active: self.on_press(l, bid, a))
         lbl.bind("<ButtonRelease-1>", lambda _e, l=lbl, bid=btn_id, b=bg: self.on_release(l, bid, b))
@@ -244,7 +337,6 @@ class GamepadOverlay:
         for k in keys:
             self.held_keys.add(k)
         self.emit_keys(True, keys)
-        # Re-afirma el foco 15ms después de que X11 procese el toque sobre Tkinter
         self.root.after(15, self.restore_game_focus)
 
     def on_release(self, widget: tk.Label, _btn_id: str, normal_bg: str):
@@ -266,8 +358,12 @@ class GamepadOverlay:
         self.compact = not self.compact
         if self.compact:
             self.body.pack_forget()
+            self.right_win.withdraw()
+            self.root.update_idletasks()
+            self.root.geometry(f"{self.root.winfo_reqwidth()}x{self.root.winfo_reqheight()}")
         else:
             self.body.pack(fill="both", expand=True)
+            self.apply_orientation_layout(force=True)
 
     def start_drag(self, event):
         self.drag_x = event.x_root - self.root.winfo_x()
@@ -277,6 +373,15 @@ class GamepadOverlay:
         nx = event.x_root - self.drag_x
         ny = event.y_root - self.drag_y
         self.root.geometry(f"+{nx}+{ny}")
+
+    def start_r_drag(self, event):
+        self.r_drag_x = event.x_root - self.right_win.winfo_x()
+        self.r_drag_y = event.y_root - self.right_win.winfo_y()
+
+    def do_r_drag(self, event):
+        nx = event.x_root - self.r_drag_x
+        ny = event.y_root - self.r_drag_y
+        self.right_win.geometry(f"+{nx}+{ny}")
 
     def on_close(self):
         if self.held_keys:
