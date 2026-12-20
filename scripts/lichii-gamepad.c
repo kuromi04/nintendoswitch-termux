@@ -157,7 +157,10 @@ static void refresh_game_target(int force) {
 }
 
 static void ensure_game_focus(void) {
-    if (target_game_win) {
+    Window cur_focus = None;
+    int revert = 0;
+    XGetInputFocus(dpy, &cur_focus, &revert);
+    if ((cur_focus == None || cur_focus == PointerRoot || cur_focus == root_win || cur_focus == overlay_win) && target_game_win) {
         XSetInputFocus(dpy, target_game_win, RevertToParent, CurrentTime);
     }
 }
