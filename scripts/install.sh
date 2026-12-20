@@ -20,6 +20,7 @@ IMGUI_GL="${REPO_DIR}/extern/cimgui/imgui/backends/imgui_impl_opengl3.h"
 
 sed -i 's/^#if defined(ANDROID) || defined(__ANDROID__)/#if 0 \/* Termux X11 Linux build *\//' "${SDL_PLAT}"
 sed -i 's/ || (defined(__ANDROID__))//' "${IMGUI_GL}"
+sed -i 's/set(MI_OVERRIDE      ON  CACHE BOOL "" FORCE)/set(MI_OVERRIDE      OFF CACHE BOOL "" FORCE)/' "${REPO_DIR}/CMakeLists.txt"
 
 echo "[3/5] Configurando y compilando Compound con CMake + Ninja..."
 cd "${REPO_DIR}"
