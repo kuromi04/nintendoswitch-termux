@@ -55,20 +55,20 @@ MAP_LICHII = {
 }
 
 MAP_SRB2 = {
-    "UP": ["Up", "w"],
-    "DOWN": ["Down", "s"],
-    "LEFT": ["Left", "a"],
-    "RIGHT": ["Right", "d"],
-    "A": ["space", "Return"],     # Saltar en juego + Aceptar en menú
-    "B": ["Shift_L"],             # Spin / Dash (y retroceder con MINUS=Escape)
-    "X": ["Control_R"],           # Lanzar anillo / Acción
-    "Y": ["c"],                   # Cámara 1ra/3ra persona
-    "PLUS": ["Return"],           # Start / Confirmar
-    "MINUS": ["Escape"],          # Menú principal / Atrás / Pausa
-    "L": ["Left"],                # Girar cámara izquierda
-    "R": ["Right"],               # Girar cámara derecha
-    "ZL": ["Tab"],                # Mapa / Puntuación
-    "ZR": ["Alt_R"],              # Strafe / Acción secundaria
+    "UP": ["Up"],                 # En config.cfg: forward = "w" y "up arrow" (sirve tanto para correr hacia adelante como para subir en menús!)
+    "DOWN": ["Down"],             # En config.cfg: backward = "s" y "down arrow" (sirve para retroceder y bajar en menús!)
+    "LEFT": ["Left"],             # Girar izquierda + izquierda en menús
+    "RIGHT": ["Right"],           # Girar derecha + derecha en menús
+    "A": ["space", "Return"],     # Saltar + Confirmar en menús
+    "B": ["Shift_L"],             # Spin Dash / Acelerar
+    "X": ["Control_R"],           # Acción / Lanzar anillo
+    "Y": ["v"],                   # Cambiar cámara 1ra / 3ra persona
+    "PLUS": ["Return"],           # Start / Aceptar
+    "MINUS": ["Escape"],          # Pausa / Menú / Atrás
+    "L": ["a"],                   # Paso lateral izquierdo (strafe left)
+    "R": ["d"],                   # Paso lateral derecho (strafe right)
+    "ZL": ["r"],                  # Centrar cámara detrás de Sonic
+    "ZR": ["Tab"],                # Puntuación / Mapa
 }
 
 
