@@ -1,0 +1,95 @@
+#!/data/data/com.termux/files/usr/bin/bash
+# compound-virgl — Lanzador acelerado por GPU para Compound (Nintendo Switch Emulator) en Termux:X11
+# Sigue el mismo patrón verificado que obs-virgl y AssaultCube:
+# virgl_test_server_android (EGL/GLES nativo) -> Mesa virpipe -> GPU Mali/Adreno real (OpenGL 4.3)
+
+set -euo pipefail
+
+DISPLAY_NUM="${COMPOUND_DISPLAY:-:0}"
+TMP_DIR="${TMPDIR:-/data/data/com.termux/files/usr/tmp}"
+VIRGL_SOCK="${TMP_DIR}/.virgl_test"
+X11_SOCK="${TMP_DIR}/.X11-unix/X${DISPLAY_NUM#:}"
+COMPOUND_BIN="${COMPOUND_BIN:-/data/data/com.termux/files/home/proyects/compound/build-x11/bin/linux/Compound}"
+COMPOUND_LIB_DIR="$(dirname "${COMPOUND_BIN}")"
+
+if [[ ! -x "${COMPOUND_BIN}" ]]; then
+  echo "[compound-virgl] Error: binario no encontrado o no ejecutable en ${COMPOUND_BIN}" >&2
+  exit 1
+fi
+
+termux-wake-lock 2>/dev/null || true
+
+# 1. Inicia Termux:X11 si no está activo en el display
+if [[ ! -S "${X11_SOCK}" ]] || ! pgrep -f "termux-x11.*${DISPLAY_NUM}" >/dev/null 2>&1; then
+  echo "[compound-virgl] Iniciando servidor Termux:X11 en ${DISPLAY_NUM}..."
+  termux-x11 "${DISPLAY_NUM}" >/dev/null 2>&1 &
+  for _ in 1 2 3 4 5; do
+    [[ -S "${X11_SOCK}" ]] && break
+    sleep 1
+  done
+fi
+
+am start --user 0 -n com.termux.x11/com.termux.x11.MainActivity >/dev/null 2>&1 || true
+
+# Desactiva compositor por software en xfwm4 del host para máxima fluidez
+if command -v xfconf-query >/dev/null 2>&1; then
+  DISPLAY="${DISPLAY_NUM}" xfconf-query -c xfwm4 -p /general/use_compositing -s false >/dev/null 2>&1 || true
+  DISPLAY="${DISPLAY_NUM}" xfconf-query -c xfwm4 -p /general/vblank_mode -s off >/dev/null 2>&1 || true
+fi
+
+# 2. Inicia virgl_test_server_android en modo EGL/GLES nativo (NUNCA --angle-gl en Mali)
+if command -v virgl_test_server_android >/dev/null 2>&1; then
+  if pgrep -f "virgl_test_server_android.*--angle-gl" >/dev/null 2>&1; then
+    pkill -f "virgl_test_server_android" 2>/dev/null || true
+    sleep 0.5
+  fi
+  if ! pgrep -f "virgl_test_server_android" >/dev/null 2>&1; then
+    rm -f "${VIRGL_SOCK}" 2>/dev/null || true
+    echo "[compound-virgl] Activando GPU nativa (virgl_test_server_android EGL/GLES)..."
+    virgl_test_server_android >/dev/null 2>&1 &
+    for _ in 1 2 3 4 5; do
+      [[ -S "${VIRGL_SOCK}" ]] && break
+      sleep 0.5
+    done
+  fi
+  export GALLIUM_DRIVER=virpipe
+  export MESA_GL_VERSION_OVERRIDE=4.3
+  export MESA_GLES_VERSION_OVERRIDE=3.1
+  export MESA_NO_ERROR=1
+  export vblank_mode=0
+  echo "[compound-virgl] GPU activa: GALLIUM_DRIVER=virpipe (OpenGL 4.3 / EGL nativo)"
+else
+  echo "[compound-virgl] Aviso: virgl_test_server_android no encontrado; usando fallback Mesa."
+fi
+
+export DISPLAY="${DISPLAY_NUM}"
+export SDL_VIDEODRIVER=x11
+export SDL_AUDIODRIVER=pulseaudio
+export PULSE_SERVER=127.0.0.1
+export LD_LIBRARY_PATH="${COMPOUND_LIB_DIR}:${LD_LIBRARY_PATH:-}"
+
+# 3. Inicia PulseAudio TCP si no está corriendo
+if ! pgrep -x pulseaudio >/dev/null 2>&1; then
+  pulseaudio --start --load="module-native-protocol-tcp auth-ip-acl=127.0.0.1 auth-anonymous=1" --exit-idle-time=-1 2>/dev/null || true
+fi
+
+# 4. Soporte de MangoHud (COMPOUND_MANGOHUD=1 por defecto o --no-mangohud para desactivar)
+USE_MANGOHUD="${COMPOUND_MANGOHUD:-1}"
+ARGS=()
+for arg in "$@"; do
+  if [[ "$arg" == "--no-mangohud" ]]; then
+    USE_MANGOHUD=0
+  elif [[ "$arg" == "--mangohud" ]]; then
+    USE_MANGOHUD=1
+  else
+    ARGS+=("$arg")
+  fi
+done
+
+if [[ "${USE_MANGOHUD}" == "1" ]] && command -v mangohud >/dev/null 2>&1; then
+  echo "[compound-virgl] Abriendo Compound Emulator con MangoHud + VirGL..."
+  exec mangohud "${COMPOUND_BIN}" "${ARGS[@]}"
+fi
+
+echo "[compound-virgl] Abriendo Compound Emulator (Termux:X11 + VirGL GPU)..."
+exec "${COMPOUND_BIN}" "${ARGS[@]}"
