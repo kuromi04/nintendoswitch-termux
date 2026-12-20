@@ -37,6 +37,7 @@ if [[ ! -d "${SRB2_SRC}/.git" ]]; then
 fi
 sed -i 's/#if defined (STDC_HEADERS) || defined (_LIBC)/#if defined (STDC_HEADERS) || defined (_LIBC) || defined (__STDC__)/' "${SRB2_SRC}/src/md5.c"
 sed -i 's/#elif defined (HAVE_SHM)/#elif defined (HAVE_SHM) \&\& !defined (__ANDROID__)/g' "${SRB2_SRC}/src/sdl/i_system.c"
+sed -i 's/if (!cv_rollingdemos.value || !numDemos)/return; if (!cv_rollingdemos.value || !numDemos)/' "${SRB2_SRC}/src/f_finale.c"
 
 cmake -S "${SRB2_SRC}" -B "${SRB2_SRC}/build" -G Ninja \
   -DCMAKE_BUILD_TYPE=Release \
