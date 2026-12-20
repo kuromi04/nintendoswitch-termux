@@ -1,0 +1,88 @@
+#!/data/data/com.termux/files/usr/bin/bash
+# lichii-virgl — Lanzador nativo glibc (sin proot-distro) para Lichii Switch Emulator
+# Usa ld-linux-aarch64.so.1 (termux-oracle) + Termux:X11 + virgl_test_server_android (EGL/GLES nativo) + Mesa virpipe
+
+set -euo pipefail
+
+DISPLAY_NUM="${LICHII_DISPLAY:-:0}"
+TMP_DIR="${TMPDIR:-/data/data/com.termux/files/usr/tmp}"
+VIRGL_SOCK="${TMP_DIR}/.virgl_test"
+X11_SOCK="${TMP_DIR}/.X11-unix/X${DISPLAY_NUM#:}"
+
+LICHII_DIR="/data/data/com.termux/files/home/proyects/lichii/lichii"
+LICHII_BIN="${LICHII_DIR}/usr/bin/lichii"
+GLIBC_LOADER="/data/data/com.termux/files/usr/glibc/lib/ld-linux-aarch64.so.1"
+GLIBC_LIB_PATH="${LICHII_DIR}/usr/lib:/data/data/com.termux/files/usr/glibc/lib:/data/data/com.termux/files/usr/glibc/lib/pulseaudio"
+
+termux-wake-lock 2>/dev/null || true
+
+# 1. Inicia Termux:X11 si no está activo
+if [[ ! -S "${X11_SOCK}" ]] || ! DISPLAY="${DISPLAY_NUM}" xrandr >/dev/null 2>&1; then
+  echo "[lichii-virgl] Iniciando servidor Termux:X11 en ${DISPLAY_NUM}..."
+  rm -f "${X11_SOCK}" "${TMP_DIR}/.X${DISPLAY_NUM#:}-lock" 2>/dev/null || true
+  setsid termux-x11 "${DISPLAY_NUM}" >/dev/null 2>&1 < /dev/null &
+  for _ in 1 2 3 4 5 6; do
+    DISPLAY="${DISPLAY_NUM}" xrandr >/dev/null 2>&1 && break
+    sleep 1
+  done
+fi
+
+am start --user 0 -n com.termux.x11/com.termux.x11.MainActivity >/dev/null 2>&1 || true
+
+# Desactiva compositor por software en xfwm4
+if command -v xfconf-query >/dev/null 2>&1; then
+  DISPLAY="${DISPLAY_NUM}" xfconf-query -c xfwm4 -p /general/use_compositing -s false >/dev/null 2>&1 || true
+  DISPLAY="${DISPLAY_NUM}" xfconf-query -c xfwm4 -p /general/vblank_mode -s off >/dev/null 2>&1 || true
+fi
+
+# 2. Inicia una única instancia limpia de virgl_test_server_android --multi-clients en modo EGL/GLES nativo (Mali-G52)
+if command -v virgl_test_server_android >/dev/null 2>&1; then
+  # Busca procesos reales cuyo comando sea virgl_test_server_android (evita fallos de pgrep -x por truncamiento a 15 chars)
+  while read -r vpid vcmd; do
+    [[ -z "${vpid:-}" || "${vpid}" == "$$" ]] && continue
+    if grep -q "libEGL_mesa" "/proc/${vpid}/maps" 2>/dev/null || [[ "${vcmd}" == *"--angle"* ]] || [[ "${vcmd}" != *"--multi-clients"* ]]; then
+      kill -9 "${vpid}" 2>/dev/null || true
+    fi
+  done < <(ps -ef 2>/dev/null | awk '/virgl_test_server/ && !/awk/ {pid=$2; $1=$2=$3=$4=$5=$6=$7=""; print pid, $0}')
+
+  if ! ps -ef 2>/dev/null | grep -v grep | grep -q "virgl_test_server_android --multi-clients"; then
+    rm -f "${VIRGL_SOCK}" 2>/dev/null || true
+    echo "[lichii-virgl] Activando GPU nativa estable (virgl_test_server_android --multi-clients -> Mali-G52)..."
+    setsid env -u LD_LIBRARY_PATH -u LD_PRELOAD virgl_test_server_android --multi-clients >/dev/null 2>&1 < /dev/null &
+    for _ in 1 2 3 4 5 6; do
+      [[ -S "${VIRGL_SOCK}" ]] && break
+      sleep 0.5
+    done
+  fi
+fi
+
+# 2b. Inicia el Gamepad táctil flotante en Termux:X11 (desactivar con LICHII_GAMEPAD=0)
+if [[ "${LICHII_GAMEPAD:-1}" == "1" ]] && [[ -x "/data/data/com.termux/files/home/.local/bin/lichii-gamepad" ]]; then
+  if ! pgrep -f "lichii-gamepad" >/dev/null 2>&1; then
+    setsid env DISPLAY="${DISPLAY_NUM}" /data/data/com.termux/files/home/.local/bin/lichii-gamepad >/dev/null 2>&1 < /dev/null &
+  fi
+fi
+
+# 3. Inicia PulseAudio TCP si no está corriendo
+if ! pgrep -x pulseaudio >/dev/null 2>&1; then
+  pulseaudio --start --load="module-native-protocol-tcp auth-ip-acl=127.0.0.1 auth-anonymous=1" --exit-idle-time=-1 2>/dev/null || true
+fi
+
+echo "[lichii-virgl] Abriendo Lichii (nativo glibc + Termux:X11 + VirGL OpenGL 4.6)..."
+
+# 4. Ejecuta Lichii nativamente con el loader glibc (LD_PRELOAD desactivado para glibc)
+exec env -u LD_PRELOAD -u LD_LIBRARY_PATH \
+  DISPLAY="${DISPLAY_NUM}" \
+  GALLIUM_DRIVER=virpipe \
+  MESA_GL_VERSION_OVERRIDE=4.6 \
+  MESA_GLSL_VERSION_OVERRIDE=460 \
+  MESA_GLES_VERSION_OVERRIDE=3.2 \
+  MESA_EXTENSION_OVERRIDE="+GL_ARB_seamless_cubemap_per_texture -GL_EXT_texture_filter_anisotropic -GL_ARB_texture_filter_anisotropic" \
+  MESA_NO_ERROR=1 \
+  vblank_mode=0 \
+  QT_QPA_PLATFORM=xcb \
+  QT_PLUGIN_PATH="${LICHII_DIR}/usr/plugins" \
+  SDL_VIDEODRIVER=x11 \
+  SDL_AUDIODRIVER=pulseaudio \
+  PULSE_SERVER=127.0.0.1 \
+  "${GLIBC_LOADER}" --library-path "${GLIBC_LIB_PATH}" "${LICHII_BIN}" "$@"

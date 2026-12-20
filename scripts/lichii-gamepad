@@ -1,0 +1,291 @@
+#!/data/data/com.termux/files/usr/bin/python3
+"""
+lichii-gamepad — Mando táctil flotante universal de latencia cero para Termux:X11
+(Sonic Robo Blast 2 nativo + Lichii Switch Emulator).
+
+Usa libX11 + libXtst (XTestFakeKeyEvent + XSetInputFocus) directamente en memoria sin
+lanzar subprocesos por pulsación, y re-enfoca instantáneamente la ventana del juego
+antes de cada evento para que NUNCA se pierda el foco de teclado en SDL2 / Qt6.
+"""
+
+import ctypes
+import ctypes.util
+import os
+import subprocess
+import time
+import tkinter as tk
+
+
+# Carga directa de X11 y XTest para latencia <0.2ms y restauración inmediata de foco
+_x11 = ctypes.cdll.LoadLibrary(ctypes.util.find_library("X11") or "libX11.so")
+_xtst = ctypes.cdll.LoadLibrary(ctypes.util.find_library("Xtst") or "libXtst.so")
+
+_x11.XOpenDisplay.argtypes = [ctypes.c_char_p]
+_x11.XOpenDisplay.restype = ctypes.c_void_p
+_x11.XStringToKeysym.argtypes = [ctypes.c_char_p]
+_x11.XStringToKeysym.restype = ctypes.c_ulong
+_x11.XKeysymToKeycode.argtypes = [ctypes.c_void_p, ctypes.c_ulong]
+_x11.XKeysymToKeycode.restype = ctypes.c_uint
+_x11.XSetInputFocus.argtypes = [ctypes.c_void_p, ctypes.c_ulong, ctypes.c_int, ctypes.c_ulong]
+_x11.XFlush.argtypes = [ctypes.c_void_p]
+_x11.XSetErrorHandler.argtypes = [ctypes.CFUNCTYPE(ctypes.c_int, ctypes.c_void_p, ctypes.c_void_p)]
+
+_xtst.XTestFakeKeyEvent.argtypes = [ctypes.c_void_p, ctypes.c_uint, ctypes.c_int, ctypes.c_ulong]
+
+# Ignora errores X11 transitorios si una ventana se cierra mientras se enfoca
+_ERR_HANDLER = ctypes.CFUNCTYPE(ctypes.c_int, ctypes.c_void_p, ctypes.c_void_p)(lambda _d, _e: 0)
+_x11.XSetErrorHandler(_ERR_HANDLER)
+
+
+MAP_LICHII = {
+    "UP": ["Up", "w"],
+    "DOWN": ["Down", "s"],
+    "LEFT": ["Left", "a"],
+    "RIGHT": ["Right", "d"],
+    "A": ["c"],
+    "B": ["x"],
+    "X": ["v"],
+    "Y": ["z"],
+    "PLUS": ["m"],
+    "MINUS": ["n"],
+    "L": ["q"],
+    "R": ["e"],
+    "ZL": ["r"],
+    "ZR": ["t"],
+}
+
+MAP_SRB2 = {
+    "UP": ["Up", "w"],
+    "DOWN": ["Down", "s"],
+    "LEFT": ["Left", "a"],
+    "RIGHT": ["Right", "d"],
+    "A": ["space", "Return"],     # Saltar en juego + Aceptar en menú
+    "B": ["Shift_L"],             # Spin / Dash (y retroceder con MINUS=Escape)
+    "X": ["Control_R"],           # Lanzar anillo / Acción
+    "Y": ["c"],                   # Cámara 1ra/3ra persona
+    "PLUS": ["Return"],           # Start / Confirmar
+    "MINUS": ["Escape"],          # Menú principal / Atrás / Pausa
+    "L": ["Left"],                # Girar cámara izquierda
+    "R": ["Right"],               # Girar cámara derecha
+    "ZL": ["Tab"],                # Mapa / Puntuación
+    "ZR": ["Alt_R"],              # Strafe / Acción secundaria
+}
+
+
+class GamepadOverlay:
+    def __init__(self, root: tk.Tk):
+        self.root = root
+        self.root.title("Lichii Pad")
+        self.root.overrideredirect(True)
+        self.root.attributes("-topmost", True)
+        self.root.configure(bg="#14141d", highlightthickness=1, highlightbackground="#ff6b9d")
+
+        disp_name = os.environ.get("DISPLAY", ":0").encode()
+        self.dpy = _x11.XOpenDisplay(disp_name)
+        self.keycode_cache: dict[str, int] = {}
+
+        self.held_keys: set[str] = set()
+        self.drag_x = 0
+        self.drag_y = 0
+        self.compact = False
+
+        self.cached_wid = 0
+        self.cached_mode = "LICHII"
+        self.last_scan = 0.0
+
+        header = tk.Frame(root, bg="#1d1d2b", padx=6, pady=3)
+        header.pack(fill="x")
+
+        lbl = tk.Label(
+            header,
+            text="⠿ GAMEPAD X11 (Sonic + Lichii)",
+            bg="#1d1d2b",
+            fg="#ff7aa2",
+            font=("Sans", 9, "bold"),
+        )
+        lbl.pack(side="left")
+
+        for w in (header, lbl):
+            w.bind("<ButtonPress-1>", self.start_drag)
+            w.bind("<B1-Motion>", self.do_drag)
+
+        btn_close = tk.Label(
+            header, text=" ✕ ", bg="#362229", fg="#ff9bb5", font=("Sans", 9, "bold"), cursor="hand2"
+        )
+        btn_close.pack(side="right", padx=(4, 0))
+        btn_close.bind("<ButtonRelease-1>", lambda _e: self.on_close())
+
+        btn_min = tk.Label(
+            header, text=" — ", bg="#28283c", fg="#e0e0f0", font=("Sans", 9, "bold"), cursor="hand2"
+        )
+        btn_min.pack(side="right")
+        btn_min.bind("<ButtonRelease-1>", lambda _e: self.toggle_compact())
+
+        self.body = tk.Frame(root, bg="#14141d", padx=8, pady=6)
+        self.body.pack(fill="both", expand=True)
+
+        top_row = tk.Frame(self.body, bg="#14141d")
+        top_row.pack(fill="x", pady=(0, 6))
+        for text, btn_id in [("ZL", "ZL"), ("L", "L"), (" − ", "MINUS"), (" + ", "PLUS"), ("R", "R"), ("ZR", "ZR")]:
+            b = self.make_btn(top_row, text, btn_id, bg="#222233", fg="#d8d8ec", w=4, h=1, size=9)
+            b.pack(side="left", expand=True, fill="x", padx=2)
+
+        mid_row = tk.Frame(self.body, bg="#14141d")
+        mid_row.pack(fill="both", expand=True)
+
+        dpad = tk.Frame(mid_row, bg="#14141d")
+        dpad.pack(side="left", padx=(0, 22))
+
+        self.make_btn(dpad, "▲", "UP", w=5, h=2).grid(row=0, column=1, padx=2, pady=2)
+        self.make_btn(dpad, "◀", "LEFT", w=5, h=2).grid(row=1, column=0, padx=2, pady=2)
+        self.make_btn(dpad, "▶", "RIGHT", w=5, h=2).grid(row=1, column=2, padx=2, pady=2)
+        self.make_btn(dpad, "▼", "DOWN", w=5, h=2).grid(row=2, column=1, padx=2, pady=2)
+
+        abxy = tk.Frame(mid_row, bg="#14141d")
+        abxy.pack(side="right", padx=(22, 0))
+
+        self.make_btn(abxy, "X", "X", bg="#273854", active="#4972b8", w=5, h=2).grid(row=0, column=1, padx=2, pady=2)
+        self.make_btn(abxy, "Y", "Y", bg="#4b4226", active="#a8903e", w=5, h=2).grid(row=1, column=0, padx=2, pady=2)
+        self.make_btn(abxy, "A", "A", bg="#25473a", active="#3f9471", w=5, h=2).grid(row=1, column=2, padx=2, pady=2)
+        self.make_btn(abxy, "B", "B", bg="#522c35", active="#c24e68", w=5, h=2).grid(row=2, column=1, padx=2, pady=2)
+
+        self.root.update_idletasks()
+        sw = self.root.winfo_screenwidth()
+        sh = self.root.winfo_screenheight()
+        ww = self.root.winfo_reqwidth()
+        wh = self.root.winfo_reqheight()
+        x = max(6, (sw - ww) // 2)
+        y = max(40, sh - wh - 10)
+        self.root.geometry(f"+{x}+{y}")
+
+        # Mantiene el foco X11 en la ventana del juego periódicamente
+        self.refresh_target()
+        self.root.after(800, self.periodic_focus_guard)
+
+    def get_keycode(self, keysym_name: str) -> int:
+        if keysym_name not in self.keycode_cache and self.dpy:
+            ks = _x11.XStringToKeysym(keysym_name.encode())
+            self.keycode_cache[keysym_name] = _x11.XKeysymToKeycode(self.dpy, ks) if ks else 0
+        return self.keycode_cache.get(keysym_name, 0)
+
+    def refresh_target(self):
+        now = time.monotonic()
+        if now - self.last_scan < 1.2 and self.cached_wid:
+            return
+        self.last_scan = now
+        try:
+            # SRB2 usa título "SRB2 v2.2.15"
+            out = subprocess.check_output(
+                ["sh", "-c", "xdotool search --onlyvisible --name 'SRB2|Sonic Robo Blast 2' 2>/dev/null | tail -n 1"],
+                timeout=0.25,
+            ).decode().strip()
+            if out:
+                self.cached_wid = int(out)
+                self.cached_mode = "SRB2"
+                return
+            out2 = subprocess.check_output(
+                ["sh", "-c", "xdotool search --onlyvisible --name '2048|2Planes|Meritous|Minesweeper|Pong|SIMON|Space|Tetris|dino|Handheld|Docked|Lichii' 2>/dev/null | tail -n 1"],
+                timeout=0.25,
+            ).decode().strip()
+            if out2:
+                self.cached_wid = int(out2)
+                self.cached_mode = "LICHII"
+                return
+        except Exception:
+            pass
+
+    def restore_game_focus(self):
+        if self.dpy and self.cached_wid:
+            # RevertToParent = 2, CurrentTime = 0
+            _x11.XSetInputFocus(self.dpy, self.cached_wid, 2, 0)
+            _x11.XFlush(self.dpy)
+
+    def periodic_focus_guard(self):
+        self.refresh_target()
+        self.restore_game_focus()
+        self.root.after(1200, self.periodic_focus_guard)
+
+    def make_btn(self, parent, text, btn_id, bg="#262638", fg="#f5f5fa", active="#ff5c8d", w=4, h=2, size=11):
+        lbl = tk.Label(
+            parent,
+            text=text,
+            bg=bg,
+            fg=fg,
+            width=w,
+            height=h,
+            font=("Sans", size, "bold"),
+            relief="flat",
+            bd=0,
+            highlightthickness=1,
+            highlightbackground="#3e3e5e",
+        )
+        lbl.bind("<ButtonPress-1>", lambda _e, l=lbl, bid=btn_id, a=active: self.on_press(l, bid, a))
+        lbl.bind("<ButtonRelease-1>", lambda _e, l=lbl, bid=btn_id, b=bg: self.on_release(l, bid, b))
+        lbl.bind("<Leave>", lambda _e, l=lbl, bid=btn_id, b=bg: self.on_leave(l, bid, b))
+        return lbl
+
+    def emit_keys(self, is_press: bool, keys: list[str]):
+        if not self.dpy:
+            return
+        self.restore_game_focus()
+        flag = 1 if is_press else 0
+        for k in keys:
+            kc = self.get_keycode(k)
+            if kc:
+                _xtst.XTestFakeKeyEvent(self.dpy, kc, flag, 0)
+        _x11.XFlush(self.dpy)
+
+    def on_press(self, widget: tk.Label, btn_id: str, active_bg: str):
+        widget.configure(bg=active_bg)
+        self.refresh_target()
+        keymap = MAP_SRB2 if self.cached_mode == "SRB2" else MAP_LICHII
+        keys = keymap[btn_id]
+        widget._active_keys = keys
+        for k in keys:
+            self.held_keys.add(k)
+        self.emit_keys(True, keys)
+        # Re-afirma el foco 15ms después de que X11 procese el toque sobre Tkinter
+        self.root.after(15, self.restore_game_focus)
+
+    def on_release(self, widget: tk.Label, _btn_id: str, normal_bg: str):
+        widget.configure(bg=normal_bg)
+        keys = getattr(widget, "_active_keys", [])
+        active = [k for k in keys if k in self.held_keys]
+        for k in active:
+            self.held_keys.discard(k)
+        if active:
+            self.emit_keys(False, active)
+        self.root.after(15, self.restore_game_focus)
+
+    def on_leave(self, widget: tk.Label, btn_id: str, normal_bg: str):
+        keys = getattr(widget, "_active_keys", [])
+        if any(k in self.held_keys for k in keys):
+            self.on_release(widget, btn_id, normal_bg)
+
+    def toggle_compact(self):
+        self.compact = not self.compact
+        if self.compact:
+            self.body.pack_forget()
+        else:
+            self.body.pack(fill="both", expand=True)
+
+    def start_drag(self, event):
+        self.drag_x = event.x_root - self.root.winfo_x()
+        self.drag_y = event.y_root - self.root.winfo_y()
+
+    def do_drag(self, event):
+        nx = event.x_root - self.drag_x
+        ny = event.y_root - self.drag_y
+        self.root.geometry(f"+{nx}+{ny}")
+
+    def on_close(self):
+        if self.held_keys:
+            self.emit_keys(False, list(self.held_keys))
+        self.root.destroy()
+
+
+if __name__ == "__main__":
+    os.environ.setdefault("DISPLAY", ":0")
+    root = tk.Tk()
+    GamepadOverlay(root)
+    root.mainloop()

@@ -1,87 +1,44 @@
 ---
-name: compound-switch-virgl
+name: lichii-switch-virgl
 description: >
-  Compilación nativa y ejecución acelerada por GPU en Termux:X11 del emulador de Nintendo Switch
-  Compound (ovsky/compound) usando virgl_test_server_android (EGL/GLES nativo) + Mesa virpipe +
-  SDL3 X11 + OpenGL 4.3 + PulseAudio + MangoHud, siguiendo el mismo patrón que obs-virgl y AssaultCube.
+  Ejecución nativa glibc (sin proot-distro) del emulador de Nintendo Switch Lichii + compilación
+  ARM64 de Sonic Robo Blast 2 en Termux:X11 con aceleración GPU real (virgl_test_server_android
+  --multi-clients + Mesa virpipe), audio libpulse-glibc y mando táctil XTest sin pérdida de foco.
 ---
 
-# Compound Nintendo Switch Emulator (Termux:X11 + VirGL + MangoHud)
+# Lichii Switch Emulator & Native SRB2 3D (Termux:X11 + VirGL GPU)
 
-Guía verificada para compilar y ejecutar **Compound** (`https://github.com/ovsky/compound`) de forma nativa en **Termux ARM64 (`aarch64`)** sobre **Termux:X11** con aceleración GPU real vía **VirGL (`virpipe`)** y telemetría **MangoHud**.
+Patrón verificado en **Termux ARM64 (`aarch64`)** con GPU **Mali-G52 MC2** para ejecutar el emulador de Switch **Lichii** nativamente mediante `ld-linux-aarch64.so.1` (sin `proot-distro`) junto con juegos 3D SDL2/OpenGL nativos (como **Sonic Robo Blast 2**) y un mando táctil X11 sin pérdida de foco.
 
-## 1. Arquitectura de compilación en Termux (Linux X11 vs Android JNI)
+## 1. Reglas críticas de VirGL en Android / Mali
 
-Por defecto, CMake en Termux detecta `CMAKE_SYSTEM_NAME=Android`, lo que activa el backend JNI/APK de SDL3 y desactiva X11, OpenGL de escritorio y PulseAudio. Para ejecutarlo como app gráfica nativa en Termux:X11 (igual que OBS Studio y AssaultCube), se compila como target **Linux `aarch64`**.
+1. **Aislar `LD_LIBRARY_PATH` y `LD_PRELOAD` al iniciar `virgl_test_server_android`**:
+   - Si hereda `LD_LIBRARY_PATH=/data/data/com.termux/files/usr/lib`, carga `libEGL_mesa.so` y cae en renderizado por CPU: `GL Renderer: virgl (LLVMPIPE)`.
+   - Lanzar siempre con:
+     ```bash
+     setsid env -u LD_LIBRARY_PATH -u LD_PRELOAD virgl_test_server_android --multi-clients >/dev/null 2>&1 < /dev/null &
+     ```
+   - Verificar en `/proc/<pid>/maps` que no exista `libEGL_mesa`; resultado esperado en `glxinfo -B`: `Accelerated: yes`, `OpenGL renderer string: virgl (Mali-G52 MC2)`.
+2. **Usar siempre `--multi-clients`**:
+   - Sin `--multi-clients`, al cerrar un juego y abrir otro en Lichii (o abrir el overlay junto con otro cliente GL), el socket corta con `lost connection to rendering server on 8 read 0 0`.
+3. **No forzar `+GL_ARB_buffer_storage` sobre VirGL GLES**:
+   - Provoca `GL_INVALID_VALUE in glMapNamedBufferRange` o `No headers available / failed to get fd`.
 
-### Parches mínimos requeridos
-Clang en Termux define `__ANDROID__` aunque `CMAKE_SYSTEM_NAME=Linux`, y Android ARM64 usa Bionic Tagged Pointers, lo que requiere 3 parches de 1 línea:
-1. **`extern/sdl/sdl/include/SDL3/SDL_platform_defines.h`** (línea ~104): desactivar `SDL_PLATFORM_ANDROID` (`#if 0`) para que SDL3 use el backend Linux X11 puro sin pedir símbolos `Android_PumpEvents` ni `PLATFORM_hid_*`.
-2. **`extern/cimgui/imgui/backends/imgui_impl_opengl3.h`** (línea ~65): quitar `|| (defined(__ANDROID__))` para que Dear ImGui use OpenGL de escritorio (`imgl3w`) en lugar de GLES3.
-3. **`CMakeLists.txt`** (línea ~190): cambiar `set(MI_OVERRIDE ON CACHE BOOL "" FORCE)` a `OFF` para evitar `SIGABRT` (*Pointer tag was truncated*) al mezclar `mimalloc` con X11/Mesa/MangoHud sobre Android Bionic.
+## 2. Ejecución de Lichii con glibc nativo (`lichii-virgl`)
 
-### Comando de configuración y compilación verificado
-```bash
-cd ~/proyects/compound
-cmake -B build-x11 -G Ninja \
-  -DCMAKE_SYSTEM_NAME=Linux \
-  -DCMAKE_SYSTEM_PROCESSOR=aarch64 \
-  -DCMAKE_BUILD_TYPE=Release \
-  -DPOUND_BUILD_TESTS=OFF \
-  -DPOUND_LINK_GUI_STATICALLY=ON \
-  -DPOUND_ENABLE_BALLISTIC=OFF \
-  -DSDL_X11=ON \
-  -DSDL_OPENGL=ON \
-  -DSDL_PULSEAUDIO=ON \
-  -DSDL_WAYLAND=OFF \
-  -DSDL_KMSDRM=OFF \
-  -DSDL_HIDAPI=OFF \
-  -DCMAKE_SHARED_LINKER_FLAGS="-Wl,--undefined-version -landroid-shmem" \
-  -DCMAKE_EXE_LINKER_FLAGS="-landroid-shmem -lGL"
+- Extraer el AppImage `aarch64` (`--appimage-extract`) en `~/proyects/lichii/lichii`.
+- Instalar `glibc`, `mesa-glibc`, `libpulse-glibc`, `harfbuzz-glibc`, `glib-glibc`, `dbus-glibc`.
+- Incluir `/data/data/com.termux/files/usr/glibc/lib/pulseaudio` en `--library-path` para `libpulsecommon-*.so`.
+- En `~/.config/lichii/qt-config.ini`: usar `backend=0` (`OpenGL_GLSL`), `scaling_filter=1` (`Bilinear`), `anti_aliasing=0`, `post_shader_enabled=false`.
 
-cmake --build build-x11 -j$(nproc)
-```
+## 3. Sonic Robo Blast 2 Nativo ARM64 (`720x1000` sin `FOCUS LOST`)
 
-> **Notas técnicas clave**:
-> - `-DPOUND_ENABLE_BALLISTIC=OFF`: el binario precompilado `extern/ballistic/linux/lib/libBallistic.a` es `x86_64`; desactivarlo usa el intérprete A64 integrado.
-> - `-landroid-shmem`: provee `libandroid_shmget/shmat/shmdt/shmctl` que usa `SDL_x11framebuffer.c` en Termux.
-> - `-Wl,--undefined-version`: evita que `ld.lld` falle por los símbolos JNI listados en el version script de SDL3.
-> - `-lGL`: enlaza OpenGL de Mesa (`virpipe`) para `imgui_impl_opengl3`.
+- Parches para Termux Bionic Clang 21 + Termux:X11:
+  - `src/md5.c`: añadir `|| defined (__STDC__)` en `#if defined (STDC_HEADERS)`.
+  - `src/sdl/i_system.c`: usar `#elif defined (HAVE_SHM) && !defined (__ANDROID__)`.
+  - `src/sdl/i_video.c`: añadir modos portrait `720x1000` / `720x1080`, posicionar ventana en `(0, 0)` y mantener `kbfocus = SDL_TRUE; mousefocus = SDL_TRUE;` en `SDL_WINDOWEVENT_FOCUS_LOST` para que el mando táctil flotante nunca pause el juego.
+- Lanzar con `-win -borderless -width 720 -height 1000 -opengl -maxdemo 0`.
 
-Binario resultante:
-`~/proyects/compound/build-x11/bin/linux/Compound`
+## 4. Gamepad táctil X11 sin robo de foco (`lichii-gamepad`)
 
-## 2. Ejecución acelerada por GPU (`compound-virgl`)
-
-El lanzador `~/.local/bin/compound-virgl` (copia en `~/proyects/compound/compound-virgl`) aplica el mismo pipeline que `obs-virgl` y `mangohud assaultcube`:
-
-- Inicia `termux-x11` en `COMPOUND_DISPLAY` (por defecto `:0`).
-- Desactiva compositing por software en `xfwm4` (`use_compositing=false`, `vblank_mode=off`).
-- Lanza `virgl_test_server_android` en modo **EGL/GLES nativo** (nunca `--angle-gl` en GPUs Mali).
-- Exporta `GALLIUM_DRIVER=virpipe`, `MESA_GL_VERSION_OVERRIDE=4.3`, `MESA_GLES_VERSION_OVERRIDE=3.1`, `MESA_NO_ERROR=1`, `vblank_mode=0`.
-- Fuerza `SDL_VIDEODRIVER=x11`, `SDL_AUDIODRIVER=pulseaudio` y levanta PulseAudio TCP (`127.0.0.1`).
-- Activa **MangoHud** por defecto para ver FPS y uso de GPU en vivo.
-
-### Uso rápido y Aliases (Fish)
-En **fish**, `switch` es palabra reservada, por eso los aliases en `~/.config/fish/conf.d/virgl-aliases.fish` son:
-```fish
-# Ejecutar con MangoHud + VirGL en DISPLAY=:0
-nswitch          # o: compound / compound-virgl
-
-# Ejecutar sin MangoHud
-nswitch-clean    # o: compound-virgl --no-mangohud
-
-# Ejecutar en otro display (ej. :1 como obs-virgl)
-COMPOUND_DISPLAY=:1 compound-virgl
-```
-
-### Carpeta de juegos sin `zenity`
-Para evitar fallos del selector `zenity` en Termux:X11, configura `~/.local/share/Compound/Compound/pound.cfg`:
-```ini
-content_dir = /data/data/com.termux/files/home/switch-homebrew
-```
-Así los binarios `.nro`/`.nso` aparecen directamente en la pestaña **Library**.
-
-## 3. Alcance actual de `ovsky/compound`
-- Soporta GUI de depuración ImGui, intérprete A64 base, objetos de kernel Horizon OS, servicios de plataforma, audio SDL, gamepad/teclado y carga de binarios homebrew **NRO/NSO** sin cifrar.
-- Los paquetes comerciales cifrados (`NCA/NSP/XCI`) requieren llaves proporcionadas por el usuario y pila de descifrado/FS aún en desarrollo upstream.
+- Usa `ctypes` contra `libX11.so` (`XSetInputFocus`) y `libXtst.so` (`XTestFakeKeyEvent`) directamente en proceso (sin invocar `xdotool` en cada pulsación), restaurando el foco de entrada X11 a la ventana del juego inmediatamente en cada toque.

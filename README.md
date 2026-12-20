@@ -5,52 +5,46 @@
 <div align="center">
   <img src="assets/logo.jpg" alt="nintendoswitch-termux logo" width="110" />
 
-  <h1>🎮 Nintendo Switch en Termux</h1>
-  <p><strong>Compound Emulator + Termux:X11 + VirGL GPU (OpenGL 4.3) + SDL3 + MangoHud</strong></p>
+  <h1>🎮 Nintendo Switch & Native 3D Gaming en Termux</h1>
+  <p><strong>Lichii Switch Emulator (glibc nativo sin proot) + Sonic Robo Blast 2 ARM64 + Termux:X11 + VirGL GPU + Touch Gamepad</strong></p>
 
   <p>
     <img src="https://img.shields.io/badge/Platform-Termux%20ARM64-00D26A?style=for-the-badge&logo=android&logoColor=white" alt="Termux ARM64" />
-    <img src="https://img.shields.io/badge/GPU-VirGL%20OpenGL%204.3-00B4D8?style=for-the-badge&logo=opengl&logoColor=white" alt="VirGL OpenGL 4.3" />
+    <img src="https://img.shields.io/badge/GPU-VirGL%20OpenGL%204.6-00B4D8?style=for-the-badge&logo=opengl&logoColor=white" alt="VirGL OpenGL 4.6" />
     <img src="https://img.shields.io/badge/Display-Termux%3AX11-FF4B5C?style=for-the-badge&logo=xorg&logoColor=white" alt="Termux:X11" />
-    <img src="https://img.shields.io/badge/Overlay-MangoHud-F59E0B?style=for-the-badge" alt="MangoHud" />
-    <img src="https://img.shields.io/badge/Base-ovsky%2Fcompound-5E6EF2?style=for-the-badge&logo=github&logoColor=white" alt="Compound" />
+    <img src="https://img.shields.io/badge/Runtime-Native%20glibc%20%2B%20Bionic-8B5CF6?style=for-the-badge" alt="Native glibc + Bionic" />
+    <img src="https://img.shields.io/badge/Input-XTest%20Touch%20Gamepad-F59E0B?style=for-the-badge" alt="XTest Touch Gamepad" />
   </p>
 </div>
 
 ---
 
-Guía, instalador automatizado y lanzador acelerado por GPU para compilar y ejecutar el emulador de Nintendo Switch **[Compound](https://github.com/ovsky/compound)** de forma nativa en **Termux ARM64 (`aarch64`)** sobre **Termux:X11**, usando **VirGL (`virgl_test_server_android` EGL/GLES nativo + Mesa `virpipe`)**, **SDL3 X11**, **OpenGL 4.3**, **PulseAudio** y **MangoHud**.
+Suite completa, instalador automatizado y lanzadores acelerados por hardware GPU (**Mali / Adreno**) para ejecutar:
+1. **[Lichii Switch Emulator](https://github.com/zortos293/Lichii)** de forma **100% nativa con `ld-linux-aarch64.so.1` (glibc)** en **Termux ARM64** — **sin `proot-distro`** ni máquinas virtuales.
+2. **Sonic Robo Blast 2 (`v2.2.15`)** compilado nativamente en ARM64 (`SDL2` + `OpenGL` + `PulseAudio`) a pantalla completa superior (`720×1000` borderless) sin pérdida de foco (`FOCUS LOST` parcheado).
+3. **Gamepad Táctil Flotante X11 (`lichii-gamepad`)** basado en `libX11` + `libXtst` (`XTestFakeKeyEvent` + `XSetInputFocus`) con latencia `< 0.2 ms` que nunca roba el foco del juego.
 
 ---
 
-## ⚡ Arquitectura del Pipeline GPU
+## ⚡ Arquitectura del Pipeline GPU (Mali / Adreno)
 
-En lugar de caer en `llvmpipe` (renderizado por CPU), este proyecto usa el mismo patrón verificado para `obs-virgl` y juegos SDL/OpenGL (como AssaultCube):
+Evita por completo el renderizado por software (`llvmpipe`) aislando `virgl_test_server_android` de `LD_LIBRARY_PATH` de Termux para enlazar directamente con `/system/lib64/libEGL.so` del dispositivo Android:
 
 ```text
-Compound (ARM64 nativo)
-  └─ SDL3 (X11 + OpenGL 4.3 + PulseAudio)
-       └─ Mesa Gallium (GALLIUM_DRIVER=virpipe)
-            └─ virgl_test_server_android (EGL/GLES nativo, sin --angle-gl)
-                 └─ GPU real del dispositivo Android (Mali / Adreno)
-                      └─ Termux:X11 (+ MangoHud FPS/GPU overlay)
+Lichii (glibc ld-linux-aarch64.so.1) / Sonic Robo Blast 2 (Bionic ARM64)
+  ├─ Audio: PulseAudio TCP (libpulse-glibc / SDL2_mixer)
+  ├─ Input: lichii-gamepad (ctypes libX11 + libXtst sin pérdida de foco)
+  └─ Video: Mesa Gallium (GALLIUM_DRIVER=virpipe, OpenGL 4.6)
+       └─ virgl_test_server_android --multi-clients (env -u LD_LIBRARY_PATH -u LD_PRELOAD)
+            └─ Driver EGL/GLES nativo de Android (ej. Mali-G52 MC2)
+                 └─ Termux:X11 (:0)
 ```
 
-> **⚠️ Nota crítica para GPUs Mali (ej. Mali-G52 MC2)**: nunca uses `virgl_test_server_android --angle-gl` porque puede quedar colgado sin responder. El lanzador `compound-virgl` fuerza siempre el modo EGL/GLES nativo.
-
----
-
-## 📦 Requisitos en Termux
-
-```bash
-pkg update && pkg upgrade -y
-pkg install -y git cmake ninja clang pkg-config \
-  libx11 libxext libxcursor libxi libxfixes libxrandr libxrender \
-  libandroid-shmem mesa mesa-demos virglrenderer-android \
-  pulseaudio mangohud termux-x11-nightly
-```
-
-Además necesitas tener instalada la app **Termux:X11** en Android.
+### Soluciones técnicas clave incluidas
+- **Cero caída a `virgl (LLVMPIPE)`**: `lichii-virgl` y `srb2` limpian cualquier servidor VirGL contaminado con `libEGL_mesa.so` y lo levantan con `setsid env -u LD_LIBRARY_PATH -u LD_PRELOAD virgl_test_server_android --multi-clients`.
+- **Soporte multi-juego estable (`--multi-clients`)**: permite cambiar entre múltiples juegos en Lichii o abrir varias apps OpenGL simultáneamente sin errores `lost connection to rendering server`.
+- **Ventana sin bordes `720×1000` + Cero `FOCUS LOST` en SRB2**: parche en `src/sdl/i_video.c` que ancla el viewport OpenGL en `(0,0)` ocupando todo el ancho de Termux:X11 justo encima del mando táctil e ignora `SDL_WINDOWEVENT_FOCUS_LOST` al tocar botones flotantes.
+- **Audio glibc transparente**: integra `libpulse-glibc` (`/data/data/com.termux/files/usr/glibc/lib/pulseaudio`) conectado al demonio PulseAudio Bionic por loopback TCP `127.0.0.1`.
 
 ---
 
@@ -63,84 +57,37 @@ chmod +x scripts/install.sh
 ./scripts/install.sh
 ```
 
-El script `scripts/install.sh` realiza automáticamente:
-1. Clona `https://github.com/ovsky/compound` en `~/proyects/compound`.
-2. Aplica los parches mínimos de compatibilidad para compilar como **Linux ARM64 X11** en Termux:
-   - `extern/sdl/sdl/include/SDL3/SDL_platform_defines.h`: desactiva `SDL_PLATFORM_ANDROID` para usar SDL3 X11 puro sin símbolos JNI.
-   - `extern/cimgui/imgui/backends/imgui_impl_opengl3.h`: usa OpenGL de escritorio (`imgl3w`) en lugar de GLES3.
-   - `CMakeLists.txt`: desactiva `MI_OVERRIDE` en `mimalloc` para evitar `SIGABRT` por Tagged Pointers de Android Bionic.
-3. Configura y compila con CMake + Ninja (`-DCMAKE_SYSTEM_NAME=Linux -DCMAKE_SYSTEM_PROCESSOR=aarch64 -DPOUND_ENABLE_BALLISTIC=OFF -DSDL_KMSDRM=OFF -DSDL_HIDAPI=OFF -DCMAKE_SHARED_LINKER_FLAGS="-Wl,--undefined-version -landroid-shmem" -DCMAKE_EXE_LINKER_FLAGS="-landroid-shmem -lGL"`).
-4. Instala el lanzador `compound-virgl` en `~/.local/bin/compound-virgl`.
-5. Instala los aliases para **fish** (`~/.config/fish/conf.d/virgl-aliases.fish`).
-
 ---
 
-## 🖥️ Uso y Aliases
+## 🎮 Uso y Comandos
 
-```bash
-# Abrir Compound con VirGL GPU + MangoHud en DISPLAY=:0
-nswitch
-# o:
-compound-virgl
+Con los aliases instalados en `~/.config/fish/conf.d/virgl-aliases.fish` (o ejecutando los scripts desde `~/.local/bin`):
 
-# Abrir Compound sin MangoHud
-nswitch-clean
-# o:
-compound-virgl --no-mangohud
+```fish
+# Abrir Lichii Switch Emulator + VirGL OpenGL 4.6 + Gamepad táctil
+lichii
 
-# Cambiar el display de Termux:X11 (ej. :1)
-COMPOUND_DISPLAY=:1 compound-virgl
+# Abrir Sonic Robo Blast 2 3D Nativo (720x1000 borderless) + VirGL + Gamepad táctil
+sonic      # o: srb2
 ```
 
----
-
-## 🕹️ Cómo descargar y cargar juegos / Homebrew (`.nro` / `.nso`)
-
-> **ℹ️ Importante (Estado actual de `ovsky/compound` y aviso legal)**:
-> - Compound actualmente soporta la carga y ejecución de binarios **Homebrew sin cifrar en formato `.nro` y `.nso`**.
-> - Los paquetes comerciales cifrados (`.nsp`, `.xci`, `.nca`) requieren llaves propias de tu consola y una pila de descifrado que aún está en desarrollo upstream.
-> - Este repositorio **no distribuye ni enlaza ROMs comerciales ni llaves de Nintendo**.
-
-### Paso a paso para descargar Homebrew legal (`.nro`)
-
-1. Crea una carpeta para tus juegos homebrew en Termux:
-   ```bash
-   mkdir -p ~/switch-homebrew
-   cd ~/switch-homebrew
-   ```
-2. Descarga binarios `.nro` de código abierto desde el **Switch Homebrew App Store** (`https://apps.fortheusers.org/switch`) o desde GitHub Releases (ej. `nx-hbmenu`).
-3. Configura tu carpeta de biblioteca en `~/.local/share/Compound/Compound/pound.cfg`:
-   ```ini
-   content_dir = /data/data/com.termux/files/home/switch-homebrew
-   ```
-4. Inicia el emulador con GPU acelerada:
-   ```bash
-   nswitch
-   ```
-5. Tus archivos `.nro` aparecerán directamente en la **Biblioteca (Library)** de Compound en **Termux:X11**.
+### Controles del Gamepad Táctil (`lichii-gamepad`)
+| Botón en pantalla | Función en Lichii (Switch) | Función en Sonic Robo Blast 2 |
+| :--- | :--- | :--- |
+| **`▲ ▼ ◀ ▶`** | Stick izquierdo / D-Pad | Moverse / Navegar menús |
+| **`A`** | Botón `A` Switch | Saltar / Confirmar en menú |
+| **`B`** | Botón `B` Switch | Spin Dash |
+| **`X` / `Y`** | Botones `X` / `Y` Switch | Acción / Cambiar cámara 1ra-3ra persona |
+| **`L` / `R`** | Botones `L` / `R` Switch | Girar cámara izquierda / derecha |
+| **`+` / `−`** | Start (`+`) / Select (`−`) | Confirmar (`Enter`) / Menú y Atrás (`Esc`) |
 
 ---
 
-## 📂 Estructura del repositorio
+## 📂 Estructura del Repositorio
 
-```text
-nintendoswitch-termux/
-├── assets/
-│   ├── banner.jpg             # Banner principal del repositorio
-│   └── logo.jpg               # Logo / icono del proyecto
-├── README.md                  # Documentación completa
-├── scripts/
-│   ├── install.sh             # Compilación e instalación automatizada en Termux ARM64
-│   └── compound-virgl         # Lanzador Termux:X11 + VirGL + PulseAudio + MangoHud
-├── config/
-│   └── virgl-aliases.fish     # Aliases para Fish shell
-└── skill/
-    └── SKILL.md               # Skill reutilizable para agentes (compound-switch-virgl)
-```
-
----
-
-## 📜 Créditos y Licencia
-
-- Emulador base: **[ovsky/compound](https://github.com/ovsky/compound)** (GPLv3).
-- Integración Termux:X11 + VirGL + MangoHud: **kuromi04**.
+- `scripts/lichii-virgl` — Lanzador nativo glibc para Lichii Switch Emulator sobre VirGL OpenGL 4.6.
+- `scripts/srb2` — Lanzador nativo ARM64 para Sonic Robo Blast 2 (`720×1000` sin bordes + OpenGL VirGL).
+- `scripts/lichii-gamepad` — Overlay táctil flotante universal (`libX11` + `libXtst`) sin pérdida de foco.
+- `scripts/install.sh` — Instalador y compilador automatizado para Termux ARM64.
+- `config/virgl-aliases.fish` — Aliases listos para Fish shell (`lichii`, `sonic`).
+- `skill/SKILL.md` — Documentación técnica reproducible para agentes IA en Termux.
