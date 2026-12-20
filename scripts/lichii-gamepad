@@ -1,14 +1,14 @@
 #!/data/data/com.termux/files/usr/bin/python3
 """
-lichii-gamepad — Mando táctil XL auto-rotativo (Vertical / Horizontal) para Termux:X11
-(Sonic Robo Blast 2 nativo + Lichii Switch Emulator).
+lichii-gamepad — Mando táctil XL universal auto-rotativo (Vertical / Horizontal) para Termux:X11.
 
-- Botones XL grandes de ancho completo (704 px en vertical) fáciles de pulsar con los pulgares.
+- Diseñado para Lichii Nintendo Switch Emulator y juegos SDL2/OpenGL en X11.
+- Botones XL grandes de ancho completo fáciles de pulsar con los pulgares.
 - Soporte de rotación automática:
   * Vertical (Portrait): panel XL unificado en la parte inferior.
-  * Horizontal (Landscape): se divide automáticamente en 2 paneles ergonómicos (Cruceta a la
-    izquierda y Botones A/B/X/Y a la derecha) dejando el centro de la pantalla 100% despejado!
-- Latencia cero (<0.2 ms) vía libX11 + libXtst sin robar el foco del juego.
+  * Horizontal (Landscape): se divide automáticamente en 2 paneles tipo Joy-Con (JOY-L / JOY-R)
+    dejando el centro de la pantalla 100% despejado.
+- Latencia cero (<0.2 ms) vía libX11 + libXtst sin robar el foco del emulador.
 """
 
 import ctypes
@@ -122,7 +122,7 @@ class GamepadOverlay:
 
         self.title_lbl = tk.Label(
             header,
-            text="⠿ GAMEPAD XL (arrastrar)",
+            text="⠿ GAMEPAD XL",
             bg="#1d1d2b",
             fg="#ff7aa2",
             font=("Sans", 10, "bold"),
@@ -245,7 +245,7 @@ class GamepadOverlay:
         else:
             # Modo Vertical XL: barra ancha completa abajo (704 px de ancho)
             self.right_win.withdraw()
-            self.title_lbl.configure(text="⠿ GAMEPAD XL (Sonic + Lichii)")
+            self.title_lbl.configure(text="⠿ GAMEPAD XL")
             self.top_landscape_left.pack_forget()
             self.top_portrait.pack(fill="x", pady=(0, 10), before=self.mid_row)
             self.abxy_portrait.pack(side="right", expand=True)
