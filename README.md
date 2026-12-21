@@ -84,6 +84,29 @@ LICHII_GAMEPAD=0 lichii
 
 ---
 
+## 📥 Cómo descargar, cargar y usar juegos (sin usar Termux)
+
+Una vez instalado, no necesitas usar comandos de Termux para añadir juegos:
+
+### 1. Dónde guardar tus juegos desde Android
+1. Descarga tus juegos desde el navegador o cualquier app de Android (formatos **`.nro`**, **`.nsp`** o **`.xci`**).
+   - Si el archivo viene en **`.zip`** o **`.7z`**, descomprímelo primero con el gestor de archivos de Android.
+2. Mueve o copia la carpeta/archivo a **`Almacenamiento interno/SwitchGames`** (`/sdcard/SwitchGames`).
+3. Abre **Lichii**: la carpeta `/sdcard/SwitchGames` (con escaneo recursivo) muestra tus juegos automáticamente. También puedes añadir cualquier otra carpeta desde la propia interfaz con **`+ Añadir nuevo directorio de juegos`** (o `Archivo → Cargar archivo...`).
+
+### 2. Claves y Firmware (solo para juegos comerciales `.nsp` / `.xci`)
+- Los **homebrew `.nro`** funcionan directamente **sin claves ni firmware**.
+- Para juegos comerciales **`.nsp` / `.xci`**, necesitas tus propias claves (`prod.keys`) y firmware:
+  - Desde Lichii: **`Herramientas → Instalar claves de descifrado`** (o copia `prod.keys` a `~/.local/share/lichii/keys/`).
+  - Para firmware: **`Herramientas → Instalar firmware`** (desde un `.zip` o carpeta).
+  - Para actualizaciones / DLC: **`Archivo → Instalar archivos en NAND...`**.
+
+### 3. Notas de compatibilidad (VirGL GLES en Android)
+- **Homebrew 2D (`.nro`)**: funcionan de forma fluida con aceleración GPU VirGL (`Mali` / `Adreno`).
+- **Juegos 3D complejos (`nvdrv` / Maxwell)**: debido a la limitación `MaxViewports=1` de `virgl_test_server_android` sobre GLES, algunos títulos 3D o ports que requieren múltiples viewports pueden mostrar pantalla negra o cerrarse al iniciar.
+
+---
+
 ## 📂 Estructura del Repositorio
 
 - `scripts/lichii-virgl` — Lanzador nativo glibc para Lichii Switch Emulator sobre VirGL OpenGL 4.6.

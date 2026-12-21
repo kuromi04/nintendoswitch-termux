@@ -39,9 +39,13 @@ if command -v termux-x11-preference >/dev/null 2>&1; then
   termux-x11-preference "touchMode:Direct touch" "additionalKbdVisible:false" >/dev/null 2>&1 || true
 fi
 
-echo "[4/4] Instalando aliases para Fish..."
-mkdir -p "${HOME}/.config/fish/conf.d"
+echo "[4/4] Configurando carpetas de juegos, claves y aliases para Fish..."
+mkdir -p "${HOME}/.config/fish/conf.d" \
+  "${HOME}/.local/share/lichii/sdmc/switch" \
+  "${HOME}/.local/share/lichii/keys"
+mkdir -p /sdcard/SwitchGames 2>/dev/null || true
 cp "${ROOT_DIR}/config/virgl-aliases.fish" "${HOME}/.config/fish/conf.d/virgl-aliases.fish"
 
 echo ""
-echo "¡Listo! Ejecuta 'lichii' para abrir el emulador de Nintendo Switch con GPU VirGL + Gamepad XL."
+echo "¡Listo! Guarda tus juegos (.nro / .nsp / .xci) en /sdcard/SwitchGames"
+echo "y ejecuta 'lichii' para abrir el emulador con GPU VirGL + Gamepad XL."
